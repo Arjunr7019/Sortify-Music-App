@@ -31,6 +31,32 @@ sideloading, including the release build type.
 See [release setup and commands](docs/RELEASES.md) for installing the workflow on
 both branches, publishing tags, and signing/update limitations.
 
+## iOS builds on `development`
+
+Push to `development` to build the Expo app in `Sortify-Music-App-main/`.
+Download `Sortify-iOS-*` from the [iOS Build (Expo) workflow](.github/workflows/ios-build.yml)
+run's **Artifacts**. The download contains the `.ipa`, `Sortify.app.zip` for the
+iPhone and iPad app bundle, and `Sortify.xcarchive.zip` for the Xcode archive.
+Unzip the bundles on a Mac to preserve their file permissions.
+
+The default artifact includes `Sortify-unsigned.ipa`. To export a signed IPA,
+set the repository Actions variable `IOS_EXPORT_METHOD` to `release-testing`
+for devices registered in an Ad Hoc profile, or `app-store-connect` for
+TestFlight or App Store submission. Before pushing, add the following Actions
+secrets for the `com.sortify.app` bundle identifier.
+
+| Secret | Value |
+| --- | --- |
+| `IOS_CERTIFICATE_BASE64` | Base64-encoded `.p12` containing the Apple Distribution certificate and its private key |
+| `IOS_CERTIFICATE_PASSWORD` | Password for the `.p12` |
+| `IOS_PROVISIONING_PROFILE_BASE64` | Base64-encoded `.mobileprovision` matching the certificate and export method |
+
+See [GitHub's Apple signing guide](https://docs.github.com/en/actions/how-tos/deploy/deploy-to-third-party-platforms/sign-xcode-applications).
+
+Push a `development-v*` tag to publish the Android APK and the three iOS
+packages together in one GitHub prerelease. The version in the tag must match
+Android's `versionName`. See the [development release steps](docs/RELEASES.md#publish-a-development-release).
+
 ## Screens and interactions
 
 - **Welcome and language setup:** no sign-in; choose one or more music languages.
