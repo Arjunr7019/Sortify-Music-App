@@ -53,6 +53,10 @@ secrets for the `com.sortify.app` bundle identifier.
 
 See [GitHub's Apple signing guide](https://docs.github.com/en/actions/how-tos/deploy/deploy-to-third-party-platforms/sign-xcode-applications).
 
+Push a `development-v*` tag to publish the Android APK and the three iOS
+packages together in one GitHub prerelease. The version in the tag must match
+Android's `versionName`. See the [development release steps](docs/RELEASES.md#publish-a-development-release).
+
 ## Screens and interactions
 
 - **Welcome and language setup:** no sign-in; choose one or more music languages.

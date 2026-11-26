@@ -3,6 +3,21 @@ name: iOS Build (Expo)
 on:
   push:
     branches: [development]
+  workflow_call:
+    secrets:
+      IOS_CERTIFICATE_BASE64:
+        required: false
+      IOS_CERTIFICATE_PASSWORD:
+        required: false
+      IOS_PROVISIONING_PROFILE_BASE64:
+        required: false
+    outputs:
+      artifact:
+        value: ${{ jobs.build.outputs.artifact }}
+      export_method:
+        value: ${{ jobs.build.outputs.export_method }}
+      version:
+        value: ${{ jobs.build.outputs.version }}
 
 permissions:
   contents: read
@@ -12,6 +27,10 @@ jobs:
     name: Build iOS archive and packages
     runs-on: macos-26
     timeout-minutes: 60
+    outputs:
+      artifact: ${{ steps.metadata.outputs.artifact }}
+      export_method: ${{ steps.metadata.outputs.export_method }}
+      version: ${{ steps.metadata.outputs.version }}
     defaults:
       run:
         shell: bash
@@ -31,12 +50,21 @@ jobs:
           cache: npm
           cache-dependency-path: Sortify-Music-App-main/package-lock.json
 
-      - name: Generate the iOS workspace
+      - name: Read iOS release metadata
+        id: metadata
         run: |
           case "$EXPORT_METHOD" in
             unsigned|release-testing|app-store-connect) ;;
             *) echo '::error::Set IOS_EXPORT_METHOD to unsigned, release-testing, or app-store-connect.'; exit 1 ;;
           esac
+          version=$(node -p "require('./app.json').expo.version")
+          {
+            printf 'artifact=Sortify-iOS-%s-%s-%s\n' "$EXPORT_METHOD" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
+            printf 'export_method=%s\nversion=%s\n' "$EXPORT_METHOD" "$version"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Generate the iOS workspace
+        run: |
           xcodebuild -version
           npm ci
           npx --no-install expo prebuild --platform ios --non-interactive --no-install
@@ -134,7 +162,7 @@ jobs:
 
       - uses: actions/upload-artifact@v7
         with:
-          name: Sortify-iOS-${{ env.EXPORT_METHOD }}-${{ github.run_id }}-${{ github.run_attempt }}
+          name: ${{ steps.metadata.outputs.artifact }}
           path: dist/ios/
           if-no-files-found: error
           compression-level: 0

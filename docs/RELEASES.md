@@ -71,6 +71,25 @@ must match `app.json`. The workflow runs `npm ci`, `expo prebuild`, then
 key by default. The workflow verifies the APK signature before uploading it.
 See [Expo's local release build guide](https://docs.expo.dev/guides/local-app-production/).
 
+## Publish a development release
+
+Push the tagged commit to `development`. The `development-v` tag uses the
+Android version from `app/build.gradle.kts`. For Android version `2.0.5` run
+the following with the release commit checked out.
+
+```powershell
+git push origin development
+git tag development-v2.0.5
+git push origin development-v2.0.5
+```
+
+The release workflow builds the Kotlin Android APK and the Expo iOS app from
+that commit. After both succeed, **Sortify Development** appears as a GitHub
+prerelease with the APK, IPA, app bundle ZIP, Xcode archive ZIP, and SHA-256
+checksums. The release notes include the Expo version. The IPA uses unsigned
+packaging by default. See the [iOS signing settings](../README.md#ios-builds-on-development)
+for signed exports.
+
 ## Signing and installation
 
 Android requires an APK signature even when no keystore secret is supplied.
