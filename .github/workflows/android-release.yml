@@ -1,79 +1,27 @@
-name: Android APK (Kotlin / Expo)
+name: Android APK (Kotlin)
 
 on:
   push:
-    branches: [main, sortify-kotlin]
-    tags: [kotlin-v*, expo-v*, development-v*]
+    branches: ['**']
   workflow_dispatch:
 
 permissions:
   contents: read
 
-concurrency:
-  group: android-apk-${{ github.ref }}
-  cancel-in-progress: false
-
 jobs:
   build:
-    name: Build branch APK
+    name: Build Kotlin APK
+    if: github.event_name != 'push' || !github.event.deleted
     runs-on: ubuntu-latest
     timeout-minutes: 60
-    env:
-      CI: "1"
     outputs:
-      edition: ${{ steps.target.outputs.edition }}
-      version: ${{ steps.target.outputs.version }}
-      artifact: ${{ steps.target.outputs.artifact }}
-      prerelease: ${{ steps.target.outputs.prerelease }}
+      version: ${{ steps.package.outputs.version }}
+      tag: ${{ steps.package.outputs.tag }}
+      apk: ${{ steps.package.outputs.apk }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
-          fetch-depth: 0
-
-      - name: Select branch build and validate release tag
-        id: target
-        shell: python
-        run: |
-          import json
-          import os
-          import pathlib
-          import re
-          import subprocess
-
-          ref = os.environ["GITHUB_REF"]
-          is_tag = ref.startswith("refs/tags/")
-          if ref == "refs/heads/development" or ref.startswith("refs/tags/development-v"):
-              edition, branch = "development", "development"
-          elif ref == "refs/heads/sortify-kotlin" or ref.startswith("refs/tags/kotlin-v"):
-              edition, branch = "kotlin", "sortify-kotlin"
-          elif ref == "refs/heads/main" or ref.startswith("refs/tags/expo-v"):
-              edition, branch = "expo", "main"
-          else:
-              raise SystemExit("Choose main, sortify-kotlin, development, or a matching release tag.")
-
-          if edition == "expo":
-              directory = "android"
-              version = json.loads(pathlib.Path("app.json").read_text())["expo"]["version"]
-          else:
-              directory = "."
-              gradle = pathlib.Path("app/build.gradle.kts").read_text()
-              version = re.search(r'versionName\s*=\s*"([^"]+)"', gradle).group(1)
-
-          if not re.fullmatch(r"\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?", version):
-              raise SystemExit(f"Unsupported app version: {version}")
-          if is_tag:
-              expected = f"{edition}-v{version}"
-              if os.environ["GITHUB_REF_NAME"] != expected:
-                  raise SystemExit(f"Tag must match the app version: {expected}")
-              subprocess.run(["git", "merge-base", "--is-ancestor", "HEAD", f"origin/{branch}"], check=True)
-
-          suffix = "" if is_tag else f'-{os.environ["GITHUB_SHA"][:7]}'
-          artifact = f"Sortify-{edition}-{version}{suffix}"
-          values = dict(edition=edition, version=version, directory=directory,
-                        artifact=artifact, prerelease=str(edition == "development" or "-" in version).lower())
-          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
-              for key, value in values.items():
-                  print(f"{key}={value}", file=output)
+          persist-credentials: false
 
       - uses: actions/setup-java@v4
         with:
@@ -88,119 +36,97 @@ jobs:
       - name: Install Android SDK
         run: sdkmanager "platforms;android-36" "build-tools;36.0.0"
 
-      - uses: actions/setup-node@v4
-        if: steps.target.outputs.edition == 'expo'
-        with:
-          node-version: "22"
-          cache: npm
-
-      - name: Install Expo dependencies
-        if: steps.target.outputs.edition == 'expo'
-        run: npm ci
-
-      - name: Generate Expo Android project
-        if: steps.target.outputs.edition == 'expo'
-        run: npx --no-install expo prebuild --platform android --non-interactive --no-install
-
       - uses: gradle/actions/setup-gradle@v4
 
-      - name: Build release APK
-        working-directory: ${{ steps.target.outputs.directory }}
-        # bash handles wrappers checked in from Windows without an executable bit.
-        run: bash ./gradlew :app:assembleRelease --no-daemon --stacktrace
-
-      - name: Verify signed APK and prepare download
-        env:
-          BUILD_DIRECTORY: ${{ steps.target.outputs.directory }}
-          ARTIFACT_NAME: ${{ steps.target.outputs.artifact }}
+      - name: Build and verify the release APK
         run: |
-          apk="$BUILD_DIRECTORY/app/build/outputs/apk/release/app-release.apk"
-          apksigner=$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)
-          "$apksigner" verify --verbose "$apk"
-          mkdir -p dist/ci
-          cp "$apk" "dist/ci/$ARTIFACT_NAME.apk"
-          cd dist/ci
-          sha256sum "$ARTIFACT_NAME.apk" > SHA256SUMS.txt
+          bash ./gradlew :app:assembleRelease --no-daemon --stacktrace
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose app/build/outputs/apk/release/app-release.apk
+
+      - name: Prepare Kotlin release assets
+        id: package
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        shell: python
+        run: |
+          import hashlib
+          import os
+          import pathlib
+          import re
+          import shutil
+
+          gradle = pathlib.Path("app/build.gradle.kts").read_text(encoding="utf-8")
+          match = re.search(r'versionName\s*=\s*"([^"]+)"', gradle)
+          if not match or not re.fullmatch(r"\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?", match[1]):
+              raise SystemExit("Set a valid versionName in app/build.gradle.kts.")
+
+          version = match[1]
+          tag = f"kotlin-v{version}-{os.environ['GITHUB_SHA'][:12]}"
+          apk_name = f"Sortify-{tag}.apk"
+          assets = pathlib.Path("dist/ci")
+          assets.mkdir(parents=True, exist_ok=True)
+          apk = assets / apk_name
+          shutil.copyfile("app/build/outputs/apk/release/app-release.apk", apk)
+          with apk.open("rb") as file:
+              checksum = hashlib.file_digest(file, "sha256").hexdigest()
+          (assets / "SHA256SUMS.txt").write_text(f"{checksum}  {apk_name}\n", encoding="ascii")
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              print(f"version={version}\ntag={tag}\napk={apk_name}", file=output)
 
       - uses: actions/upload-artifact@v4
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         with:
-          name: ${{ steps.target.outputs.artifact }}
-          path: dist/ci/*
+          name: android-release
+          path: dist/ci/
           if-no-files-found: error
-          retention-days: 30
-
-  ios:
-    name: Build iOS release packages
-    needs: build
-    if: startsWith(github.ref, 'refs/tags/development-v')
-    uses: ./.github/workflows/ios-build.yml
-    secrets:
-      IOS_CERTIFICATE_BASE64: ${{ secrets.IOS_CERTIFICATE_BASE64 }}
-      IOS_CERTIFICATE_PASSWORD: ${{ secrets.IOS_CERTIFICATE_PASSWORD }}
-      IOS_PROVISIONING_PROFILE_BASE64: ${{ secrets.IOS_PROVISIONING_PROFILE_BASE64 }}
+          overwrite: true
 
   release:
-    name: Publish branch release
-    needs: [build, ios]
-    if: >-
-      !cancelled() && startsWith(github.ref, 'refs/tags/') && needs.build.result == 'success'
-      && (needs.build.outputs.edition != 'development' || needs.ios.result == 'success')
+    name: Publish Kotlin APK to GitHub Releases
+    needs: build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: write
+    concurrency:
+      group: android-release-${{ github.sha }}
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
-      RELEASE_TAG: ${{ github.ref_name }}
-      EDITION: ${{ needs.build.outputs.edition }}
+      RELEASE_TAG: ${{ needs.build.outputs.tag }}
       VERSION: ${{ needs.build.outputs.version }}
-      PRERELEASE: ${{ needs.build.outputs.prerelease }}
-      IOS_VERSION: ${{ needs.ios.outputs.version }}
-      IOS_EXPORT_METHOD: ${{ needs.ios.outputs.export_method }}
+      APK_NAME: ${{ needs.build.outputs.apk }}
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: ${{ needs.build.outputs.artifact }}
+          name: android-release
           path: release-assets
 
-      - uses: actions/download-artifact@v4
-        if: needs.build.outputs.edition == 'development'
-        with:
-          name: ${{ needs.ios.outputs.artifact }}
-          path: release-assets
-
-      - name: Check all development release assets
-        if: needs.build.outputs.edition == 'development'
+      - name: Publish APK and checksum
         working-directory: release-assets
-        run: sha256sum -- *.apk *.ipa *.app.zip *.xcarchive.zip > SHA256SUMS.txt
-
-      - name: Publish packages and checksums
         run: |
-          case "$EDITION" in
-            kotlin) label="Kotlin" ;;
-            expo) label="Expo" ;;
-            development) label="Development" ;;
-          esac
-          printf '%s\n' \
-            "Sortify $label v$VERSION. Built from tag $RELEASE_TAG." \
-            "" \
-            "Installable release APK signed with a debug key; no private keystore secrets used." \
-            "Not suitable for Play Store submission. A different signing key requires uninstalling the previous app, which removes its local data." \
-            > release-notes.md
-          if [ "$EDITION" = development ]; then
-            printf '\n%s\n' "Includes the Kotlin Android APK and Expo iOS v$IOS_VERSION as an IPA, app bundle, and Xcode archive." >> release-notes.md
-            if [ "$IOS_EXPORT_METHOD" = unsigned ]; then
-              printf '%s\n' 'The iOS IPA requires Apple signing before installation.' >> release-notes.md
+          sha256sum --check SHA256SUMS.txt
+          draft=$(gh release view "$RELEASE_TAG" --json isDraft --jq .isDraft 2>/dev/null) || draft=missing
+          if [[ "$draft" == false ]]; then
+            gh release view "$RELEASE_TAG" --json url --jq .url
+            exit 0
+          fi
+
+          if [[ "$draft" == missing ]]; then
+            printf '%s\n' \
+              "Kotlin Android APK built from main commit $GITHUB_SHA." \
+              "" \
+              "This APK uses debug signing for sideloading. Updating an existing install requires the same signing key." \
+              > release-notes.md
+            flags=()
+            if [[ "$VERSION" == *-* ]]; then
+              flags+=(--prerelease)
             fi
+            gh release create "$RELEASE_TAG" --target "$GITHUB_SHA" --draft \
+              --title "Sortify Kotlin v$VERSION (${GITHUB_SHA:0:12})" \
+              --notes-file release-notes.md "${flags[@]}"
           fi
-          flags=()
-          if [ "$EDITION" = kotlin ] || [ "$PRERELEASE" = true ]; then
-            flags+=(--latest=false)
-          fi
-          if [ "$PRERELEASE" = true ]; then
-            flags+=(--prerelease)
-          fi
-          gh release create "$RELEASE_TAG" release-assets/* \
-            --verify-tag --title "Sortify $label v$VERSION" \
-            --notes-file release-notes.md "${flags[@]}"
+
+          gh release upload "$RELEASE_TAG" "$APK_NAME" SHA256SUMS.txt --clobber
+          gh release edit "$RELEASE_TAG" --draft=false
