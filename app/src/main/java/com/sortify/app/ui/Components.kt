@@ -27,6 +27,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -134,8 +135,15 @@ fun PlayButton(playing: Boolean = false, size: Dp = 60.dp, loading: Boolean = fa
             stateDescription = "Buffering"
         }
     }, colors = IconButtonDefaults.filledIconButtonColors(containerColor = SortifyGreen, contentColor = Color(0xFF00210D))) {
-        if (loading) SkeletonBlock(Modifier.size(25.dp), shape = CircleShape, color = Color(0xFF00210D).copy(alpha = .35f))
-        else Icon(if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (playing) "Pause" else "Play", Modifier.size(size * .53f))
+        if (loading) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(28.dp).clearAndSetSemantics {},
+                color = LocalContentColor.current,
+                strokeWidth = 3.dp,
+            )
+        } else {
+            Icon(if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (playing) "Pause" else "Play", Modifier.size(size * .53f))
+        }
     }
 }
 
